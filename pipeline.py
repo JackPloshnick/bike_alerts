@@ -1,6 +1,6 @@
 # imports
 import logging
-from functions import alert_logic, gsheets, email, strava_api
+from functions import alert_logic, gsheets, email, garmin_api
 import pandas as pd
 from dotenv import load_dotenv
 import os
@@ -33,14 +33,17 @@ try:
 
     last_date = sheets_df["start_date_local"].max()
     logger.info(f"Getting new activities since {last_date}...")
-    new_activities = strava_api.get_activities_since_date(last_date)
-    new_activities_df = strava_api.build_activities_dataframe(new_activities)
+    new_activities = garmin_api.get_activities_since_date(last_date)
+    new_activities_df = garmin_api.build_activities_dataframe(new_activities)
+    if not new_activities_df.empty:
+        # garmin fetches whole days, so drop rides already in the sheet
+        new_activities_df = new_activities_df[new_activities_df["start_date_local"] > last_date]
     logger.info(f"Retrieved {len(new_activities_df)} new activities.")
 
     # Combine and deduplicate
     combined_df = pd.concat([sheets_df, new_activities_df], ignore_index=True)
     combined_df = combined_df.drop_duplicates(subset="id", keep="last")
-    combined_df = combined_df.sort_values(by="id").reset_index(drop=True)
+    combined_df = combined_df.sort_values(by="start_date_local").reset_index(drop=True)
     logger.info(
         f"Combined dataframe now has {len(combined_df)} rows after deduplication."
     )
@@ -69,7 +72,7 @@ except Exception as e:
 # ------------------- Create Alert -------------------
 try:
     logger.info("Checking if thresholds are met...")
-    alert_df = alert_logic.maintenance_alert(combined_df, form_responses_df, gear_id=["b14816258","b17662718"])
+    alert_df = alert_logic.maintenance_alert(combined_df, form_responses_df, gear_id=None)
 
     gsheets.append_alerts_to_sheet(alert_df=alert_df, GOOGLE_SHEETS_URL_KEY=GOOGLE_SHEETS_URL_KEY)
     logger.info(f"Alert row appended to Google Sheets.")

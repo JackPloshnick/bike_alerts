@@ -11,7 +11,7 @@ def maintenance_alert(combined_df, form_responses_df, gear_id=["b14816258","b176
     Parameters:
     - combined_df: DataFrame with bike activities ('type', 'gear_id', 'start_date_local', 'distance_miles')
     - form_responses_df: DataFrame with maintenance actions ('Action', 'datetime')
-    - gear_id: list, the gear_id for the bike
+    - gear_id: list of gear_ids to count, or None to count all rides
 
     Returns:
     - alert_df: DataFrame with one row per maintenance type, including `issue_alert` flag.
@@ -45,7 +45,7 @@ def maintenance_alert(combined_df, form_responses_df, gear_id=["b14816258","b176
         # Filter rides since last action
         rides_df = combined_df[
             (combined_df["type"].isin(["Ride", "VirtualRide"]))
-            & (combined_df["gear_id"].isin(gear_id))
+            & (gear_id is None or combined_df["gear_id"].isin(gear_id))
             & (combined_df["start_date_local"] > last_action_dt)
         ]
 
