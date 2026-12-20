@@ -1,4 +1,5 @@
 # imports
+import os
 import pandas as pd
 from datetime import datetime
 from dotenv import load_dotenv
@@ -6,6 +7,9 @@ from garminconnect import Garmin
 
 # GARMINTOKENS env var holds the contents of garmin_tokens.json (see get_garmin_token.py).
 # garminconnect reads it automatically and refreshes the access token as needed.
+# Each refresh also replaces the refresh token, so the new pair has to be saved or the
+# next run starts from a dead token. When GARMIN_TOKEN_OUT is set, the current tokens are
+# written there after every fetch, and the workflow copies them back into the secret.
 load_dotenv(".env")
 
 VIRTUAL_TYPES = {"virtual_ride", "indoor_cycling"}
@@ -25,10 +29,23 @@ def get_activities_since_date(start_date_local):
         start_date_local = start_date_local.strftime("%Y-%m-%d")
 
     client = Garmin()
-    client.login()  # uses GARMINTOKENS
-    return client.get_activities_by_date(
-        start_date_local, datetime.now().strftime("%Y-%m-%d"), activitytype="cycling"
-    )
+    try:
+        client.login()  # uses GARMINTOKENS
+        return client.get_activities_by_date(
+            start_date_local, datetime.now().strftime("%Y-%m-%d"), activitytype="cycling"
+        )
+    finally:
+        # save even on failure: login may have refreshed the tokens before something else broke
+        save_tokens(client)
+
+
+def save_tokens(client):
+    out_path = os.environ.get("GARMIN_TOKEN_OUT")
+    if not out_path or not client.client.di_refresh_token:
+        return
+    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(client.client.dumps())
 
 
 # turn garmin activities response into a dataframe with the same columns the strava pipeline used

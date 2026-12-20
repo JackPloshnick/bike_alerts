@@ -1,3 +1,4 @@
+import os
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -49,13 +50,33 @@ def send_email_notification(alert_df, sender_email, sender_password, recipient_e
     msg.attach(MIMEText(body, "plain"))
 
     # -------- Send email --------
-    try:
-        server = smtplib.SMTP("smtp.gmail.com", 587)
+    # let failures raise so the pipeline records them and the run fails
+    _send(msg, sender_email, sender_password, recipient_email)
+    print("Maintenance email sent successfully!")
+
+
+def send_failure_email(errors, sender_email, sender_password, recipient_email):
+    """Email a summary of what went wrong in this run, with a link to its log."""
+    body = "The bike alerts run hit errors, so alerts may be missing or based on stale data:\n\n"
+    body += "\n".join(f"• {err}" for err in errors)
+
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    if run_id:
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+        repo = os.environ.get("GITHUB_REPOSITORY", "")
+        body += f"\n\nFull log: {server}/{repo}/actions/runs/{run_id}"
+
+    msg = MIMEMultipart()
+    msg["From"] = sender_email
+    msg["To"] = recipient_email
+    msg["Subject"] = "Bike alerts run failed"
+    msg.attach(MIMEText(body, "plain"))
+    _send(msg, sender_email, sender_password, recipient_email)
+
+
+def _send(msg, sender_email, sender_password, recipient_email):
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
         server.starttls()
         server.login(sender_email, sender_password)
         server.sendmail(sender_email, recipient_email, msg.as_string())
-        server.quit()
-        print("Maintenance email sent successfully!")
-    except Exception as e:
-        print("Failed to send email:", e)
 

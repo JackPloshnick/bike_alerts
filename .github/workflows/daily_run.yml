@@ -31,7 +31,33 @@ jobs:
       - name: Install dependencies
         run: uv sync
       - name: Run script
+        env:
+          GARMIN_TOKEN_OUT: ${{ runner.temp }}/garmin_tokens.json
         run: uv run pipeline.py
+      # Garmin replaces the refresh token every time it renews the login, so the new
+      # tokens must go back into the GARMINTOKENS secret or tomorrow's run is locked out.
+      # The built-in GITHUB_TOKEN can't write secrets, so this uses a fine-grained PAT
+      # (this repo only, "Secrets: read and write") stored as SECRETS_PAT.
+      - name: Save renewed Garmin token
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.SECRETS_PAT }}
+          TOKEN_FILE: ${{ runner.temp }}/garmin_tokens.json
+        run: |
+          if [ ! -s "$TOKEN_FILE" ]; then
+            echo "No Garmin token was written this run; nothing to save."
+            exit 0
+          fi
+          if [ "$(printf '%s' "$GARMINTOKENS" | jq -cS .)" = "$(jq -cS . "$TOKEN_FILE")" ]; then
+            echo "Garmin token unchanged."
+            exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Garmin renewed its token but the SECRETS_PAT secret is missing, so it can't be saved. The next run will likely fail to log in."
+            exit 1
+          fi
+          gh secret set GARMINTOKENS --repo "$GITHUB_REPOSITORY" < "$TOKEN_FILE"
+          echo "Saved renewed Garmin token to the GARMINTOKENS secret."
       # GitHub disables scheduled workflows after 60 days with no repo activity.
       # Push an empty commit when the last one is 50+ days old to keep it running.
       - name: Keepalive
