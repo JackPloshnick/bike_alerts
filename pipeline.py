@@ -4,6 +4,7 @@ from functions import alert_logic, gsheets, email, garmin_api
 import pandas as pd
 from dotenv import load_dotenv
 import os
+import sys
 
 # ------------------- Setup Logging -------------------
 logging.basicConfig(
@@ -23,6 +24,14 @@ GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
 
 
 logger.info("Environment variables loaded.")
+
+# Every step records its failures here instead of stopping, so later steps still run
+# (e.g. a Garmin outage shouldn't block alerts from the rides already in the sheet).
+# Any failure makes the script exit non-zero at the end, which turns the GitHub run red.
+errors = []
+sheets_df = None
+combined_df = None
+form_responses_df = None
 
 # ------------------- Get Activities -------------------
 try:
@@ -54,6 +63,10 @@ try:
 
 except Exception as e:
     logger.exception(f"Error fetching or updating activities: {e}")
+    errors.append(f"Fetching or updating activities: {e!r}")
+    if combined_df is None and sheets_df is not None:
+        logger.warning("Falling back to activities already in the sheet for alerts.")
+        combined_df = sheets_df
 
 # ------------------- Get Form Responses -------------------
 try:
@@ -68,14 +81,26 @@ try:
     logger.info(f"Loaded {len(form_responses_df)} form responses.")
 except Exception as e:
     logger.exception(f"Error reading form responses: {e}")
+    errors.append(f"Reading form responses: {e!r}")
+    form_responses_df = None
 
 # ------------------- Create Alert -------------------
 try:
+    if combined_df is None or form_responses_df is None:
+        raise RuntimeError("skipped: activities or form responses could not be loaded")
+    if combined_df.empty or form_responses_df.empty:
+        raise RuntimeError(
+            f"no data to check: {len(combined_df)} activities, "
+            f"{len(form_responses_df)} form responses"
+        )
+
     logger.info("Checking if thresholds are met...")
     alert_df = alert_logic.maintenance_alert(combined_df, form_responses_df, gear_id=None)
+    if alert_df.empty:
+        raise RuntimeError("maintenance_alert returned no rows")
 
     gsheets.append_alerts_to_sheet(alert_df=alert_df, GOOGLE_SHEETS_URL_KEY=GOOGLE_SHEETS_URL_KEY)
-    logger.info(f"Alert row appended to Google Sheets.")
+    logger.info("Alert row appended to Google Sheets.")
 
     if alert_df["issue_alert"].any():
         logger.info("Alert needed! Sending Email notification...")
@@ -92,6 +117,22 @@ try:
         logger.info("No issue alert. Only logging alert row.")
 
 except Exception as e:
-     logger.exception(f"Error creating or sending alert: {e}")
+    logger.exception(f"Error creating or sending alert: {e}")
+    errors.append(f"Creating or sending alert: {e!r}")
+
+# ------------------- Report Failures -------------------
+if errors:
+    logger.error(f"Script finished with {len(errors)} error(s).")
+    try:
+        email.send_failure_email(
+            errors=errors,
+            sender_email=GMAIL,
+            sender_password=GMAIL_APP_PASSWORD,
+            recipient_email=GMAIL,
+        )
+        logger.info("Failure email sent.")
+    except Exception as e:
+        logger.exception(f"Could not send failure email either: {e}")
+    sys.exit(1)
 
 logger.info("Script finished.")
